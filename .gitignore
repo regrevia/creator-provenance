@@ -6,3 +6,9 @@ releases/
 cases/
 *.key
 *.pem
+
+opened/
+*.identity
+*.age
+*.sig
+dist/

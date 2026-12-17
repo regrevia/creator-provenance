@@ -1,6 +1,5 @@
 """A local release workflow around the Veilmark CLI."""
 import argparse
-from provenance_case import NAMESPACE, authenticate, build_case, digest, sign, write_json
 import json
 import subprocess
 import sys
@@ -8,8 +7,11 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+from zipfile import BadZipFile
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+from provenance_case import NAMESPACE, authenticate, build_case, check_case, digest, sign, write_json
 
 IMAGES = {".png", ".jpg", ".jpeg"}
 APPLE_FONT = Path("/System/Library/Fonts/Hiragino Sans GB.ttc")
@@ -70,11 +72,13 @@ def backend_report(media, scratch):
     report_path = scratch / "verify.json"
     result = subprocess.run([ENGINE, "verify", str(media), "--report", str(report_path)],
                             text=True, capture_output=True)
-    if not report_path.is_file():
+    # Veilmark 3–6 are detection outcomes. Internal, input and cancellation errors are not.
+    if result.returncode not in (0, 3, 4, 5, 6) or not report_path.is_file():
         raise ValueError(result.stderr.strip() or "Veilmark did not produce a verification report")
     report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["veilmark_exit"] = result.returncode
     report["source"] = media.name
-    if result.returncode != 0:
+    if result.returncode != 0 or report.get("status") != "payload-recovered":
         report["authentic"] = False
     return report
 
@@ -168,12 +172,23 @@ def main():
     case.add_argument("--out", type=Path, required=True)
     case.add_argument("--source-url")
     case.add_argument("--candidate-url")
+    case.add_argument("--signing-key", type=Path, help="sign the review using the release key")
+    case.add_argument("--recipient-file", type=Path, help="encrypt for one age hybrid public key")
+    review = commands.add_parser("check-case", help="verify a signed case offline, without Veilmark")
+    review.add_argument("input", type=Path)
+    review.add_argument("--public-key", type=Path, required=True)
+    review.add_argument("--identity", type=Path, help="local age identity for an encrypted case")
+    review.add_argument("--out", type=Path, help="where to place a successfully verified decrypted case")
     args = parser.parse_args()
     try:
         if args.command == "verify":
             return verify(args.input.resolve(), args.record, args.public_key)
         if args.command == "case":
             build_case(args, inspect_media)
+            return 0
+        if args.command == "check-case":
+            print(json.dumps(check_case(args.input, args.public_key, args.identity, args.out),
+                             indent=2, ensure_ascii=False))
             return 0
         if not args.label.strip() or len(args.label) > 60 or any(c in args.label for c in "\r\n"):
             raise ValueError("Label must contain 1–60 characters on one line")
@@ -187,7 +202,7 @@ def main():
                 print(f"{source}: {exc}", file=sys.stderr)
                 failed = True
         return int(failed)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, KeyError, BadZipFile, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         return 1
 
