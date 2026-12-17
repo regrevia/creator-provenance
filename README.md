@@ -6,7 +6,9 @@ Local image and video provenance for creators. Sign releases, compare suspected 
 
 **能力边界**　AI 重绘、遮挡和平台转码都可能破坏水印。签名证明相应密钥签过指定数据。工具不能保证阻止重绘，也不判定著作权归属或侵权。
 
-[算法与密码学方案](DESIGN.md) · [实测结果和材料清单](RESEARCH.md) · [MIT 许可](LICENSE)
+[现成工具对比与实测](COMPARISON.md) · [算法与密码学方案](DESIGN.md) · [材料清单](RESEARCH.md) · [MIT 许可](LICENSE)
+
+如果只想嵌入和验证隐藏水印，直接使用 [Veilmark](https://github.com/khoichon/veilmark) 即可。本项目适合需要把**发布记录、待核件和画面对照**交给另一人核对的场景。视频抽帧只供浏览，抽样时间可能偏离真实剪辑位置。
 
 ## 选一个入口
 
@@ -94,6 +96,22 @@ uv run creator-provenance check-case received.zip.age --public-key ~/creator-rel
 ```
 
 只有解密、清单验签、四个文件哈希及发布记录签名核对均成功才交付解密目录。成功返回 `case_integrity_verified`，只代表签署的材料通过完整性复核。接收端不会重新检测水印。包内不能多放文件。加密前 ZIP 限 8 MiB。明文暂存区和解密后的文件需要另行保护。
+
+### 不安装本项目也能复核
+
+拿到六文件明文目录后，可在目录内用 macOS 的 OpenSSH 和 shasum 复核两份签名与四个文件的字节。先从其他可信渠道核对 `~/creator-release.pub` 的指纹，勿盲信包内附带的公钥。任一命令失败就停止。此方法不会核对 JSON 字段之间的关系或重新检测水印。
+
+```sh
+(
+  set -e
+  trust=$(mktemp)
+  trap 'rm -f "$trust"' EXIT
+  printf 'creator %s\n' "$(cat ~/creator-release.pub)" > "$trust"
+  ssh-keygen -Y verify -f "$trust" -I creator -n creator-provenance.review.v1 -s SHA256SUMS.sig < SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+  ssh-keygen -Y verify -f "$trust" -I creator -n creator-provenance.release.v1 -s release.json.sig < release.json
+)
+```
 
 ## 复现与许可
 
